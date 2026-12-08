@@ -1,5 +1,9 @@
 # Changelog
 
+### 5.3.1
+
+- Drop the `@babel/helper-plugin-utils` dependency and make `decorator-transforms` a devDependency, fixing Babel 7 projects that pnpm resolved to Babel 8 peers (#617)
+
 ### 5.3.0
 
 - Type Task.perform as a property (#615)
