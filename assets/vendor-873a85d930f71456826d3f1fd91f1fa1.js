@@ -3318,11 +3318,16 @@ function _(e){return b.get(e)}}),define("@embroider/macros/es-compat2",["exports
 Object.defineProperty(e,"__esModule",{value:!0}),e.default=function(e){return null!=e&&e.__esModule?e:{default:e,...e}}}),define("@embroider/macros/runtime",["exports"],function(e){"use strict"
 function t(e){return r.packages[e]}function n(){return r.global}Object.defineProperty(e,"__esModule",{value:!0}),e.config=t,e.each=function(e){if(!Array.isArray(e))throw new Error("the argument to the each() macro must be an array")
 return e},e.getGlobalConfig=n,e.isTesting=function(){let e=r.global,t=e&&e["@embroider/macros"]
-return Boolean(t&&t.isTesting)},e.macroCondition=function(e){return e}
-const r={packages:{},global:{}}
-let i="undefined"!=typeof window?window._embroider_macros_runtime_config:void 0
-if(i){let e={config:t,getGlobalConfig:n,setConfig(e,t){r.packages[e]=t},setGlobalConfig(e,t){r.global[e]=t}}
-for(let t of i)t(e)}}),define("ember-cached-decorator-polyfill/index",["exports","@glimmer/tracking/primitives/cache","@ember/debug"],function(e,t,n){"use strict"
+return Boolean(t&&t.isTesting)},e.macroCondition=function(e){return e},e.setTesting=function(e){r.global||(r.global={})
+r.global["@embroider/macros"]||(r.global["@embroider/macros"]={})
+r.global["@embroider/macros"].isTesting=Boolean(e)}
+const r=globalThis.__embroider_macros__runtime_config__||(globalThis.__embroider_macros__runtime_config__={})
+r.packages||(r.packages={}),r.global||(r.global={})
+const i={packages:{},global:{}}
+Object.assign(r.packages,i.packages),Object.assign(r.global,i.global)
+let s="undefined"!=typeof window?window._embroider_macros_runtime_config:void 0
+if(s){let e={config:t,getGlobalConfig:n,setConfig(e,t){r.packages[e]=t},setGlobalConfig(e,t){r.global[e]=t}}
+for(let t of s)t(e)}}),define("ember-cached-decorator-polyfill/index",["exports","@glimmer/tracking/primitives/cache","@ember/debug"],function(e,t,n){"use strict"
 Object.defineProperty(e,"__esModule",{value:!0}),e.cached=function(...e){const[n,r,i]=e
 const s=new WeakMap,o=i.get
 i.get=function(){return s.has(this)||s.set(this,(0,t.createCache)(o.bind(this))),(0,t.getValue)(s.get(this))}}}),define("ember-cli-app-version/initializer-factory",["exports","@ember/-internals/metal"],function(e,t){"use strict"
