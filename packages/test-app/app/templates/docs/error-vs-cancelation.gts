@@ -137,6 +137,41 @@ class ErrorVsCancelationRouteComponent extends Component {
 
     <CodeSnippet @name='error-vs-cancelation-template.gts' />
     <CodeSnippet @name='error-vs-cancelation.gts' />
+
+    <h4>Cleaning up with <code>await using</code></h4>
+
+    <p>
+      As an alternative to
+      <code>finally</code>
+      blocks, tasks support
+      <a
+        href='https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/await_using'
+      ><code>await using</code></a>
+      declarations. Like
+      <code>finally</code>
+      blocks, resources are also disposed when the task is canceled.
+    </p>
+
+    <CodeSnippet @name='await-using.js' />
+
+    <p>
+      Note that a resource is only disposed once it has been assigned. If the
+      task is canceled while it is still waiting for
+      <code>connect()</code>
+      in the example above, there is no
+      <code>connection</code>
+      to dispose yet, so
+      <code>connect()</code>
+      needs to handle that itself, e.g. by returning a
+      <LinkTo @route='docs.advanced.yieldables'>cancelable promise</LinkTo>.
+    </p>
+
+    <p>
+      This requires Babel 7.23.9 or later. Depending on the versions of Babel
+      and its presets, you may also need to add
+      <code>@babel/plugin-transform-explicit-resource-management</code>
+      for Babel to be able to parse this syntax.
+    </p>
   </template>
 }
 

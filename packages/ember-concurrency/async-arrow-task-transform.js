@@ -3,6 +3,7 @@ const {
   yieldExpression,
   functionExpression,
   isArrowFunctionExpression,
+  isVariableDeclaration,
   stringLiteral,
   nullLiteral,
   identifier,
@@ -13,6 +14,10 @@ const {
   thisExpression,
   arrowFunctionExpression,
   callExpression,
+  cloneNode,
+  memberExpression,
+  variableDeclaration,
+  variableDeclarator,
 } = require('@babel/types');
 
 const { addNamed } = require('@babel/helper-module-imports');
@@ -240,10 +245,12 @@ function convertFunctionExpressionIntoGenerator(
       let newPath = taskPath.replaceWith(buildTaskCall)[0];
       newPath.traverse({
         FunctionExpression(path) {
-          if (!path.node.generator) {
-            return;
+          // We're looking for the (non-async) generator function that we created
+          // from the async arrow task function above. Its body still contains
+          // the original `await`s.
+          if (path.node.generator && !path.node.async) {
+            path.traverse(TransformAwaitIntoYield, state);
           }
-          path.traverse(TransformAwaitIntoYield);
         },
       });
     }
@@ -259,7 +266,118 @@ const TransformAwaitIntoYield = {
   AwaitExpression(path) {
     path.replaceWith(yieldExpression(path.get('argument').node));
   },
+
+  // `for (await using x of xs) { ... }` disposes `x` after every iteration, so
+  // move the declaration into the loop body and let BlockStatement handle it:
+  //
+  //    for (const _x of xs) { await using x = _x; { ... } }
+  //
+  // The original body stays in its own block as it's allowed to shadow `x`.
+  ForOfStatement(path) {
+    const { left, body } = path.node;
+    if (!isAwaitUsing(left)) {
+      return;
+    }
+
+    const { id } = left.declarations[0];
+    const tmpId = path.scope.generateUidIdentifier(id.name);
+    path.node.left = variableDeclaration('const', [variableDeclarator(tmpId)]);
+    path.node.body = blockStatement([
+      variableDeclaration('await using', [
+        variableDeclarator(id, cloneNode(tmpId)),
+      ]),
+      body,
+    ]);
+  },
+
+  // `for (await using x = y; ...; ...) { ... }` disposes `x` once, when the loop
+  // is done, so move the declaration in front of the loop:
+  //
+  //    { await using x = y; for (; ...; ...) { ... } }
+  ForStatement(path) {
+    const { init } = path.node;
+    if (!isAwaitUsing(init)) {
+      return;
+    }
+
+    // Labels have to stay attached to the loop for `continue label` to work
+    let loopPath = path;
+    while (loopPath.parentPath.isLabeledStatement()) {
+      loopPath = loopPath.parentPath;
+    }
+
+    path.node.init = null;
+    loopPath.replaceWith(blockStatement([init, loopPath.node]));
+  },
+
+  // `await using` isn't valid in a (non-async) generator function, so convert
+  //
+  //    { await using x = y; ... }
+  //
+  // to
+  //
+  //    {
+  //      var _usingCtx = babelHelpers.usingCtx();
+  //      try {
+  //        const x = _usingCtx.a(y);
+  //        ...
+  //      } catch (_err) {
+  //        _usingCtx.e = _err;
+  //      } finally {
+  //        await _usingCtx.d();
+  //      }
+  //    }
+  //
+  // in which the `await` then gets converted by AwaitExpression above.
+  //
+  // This is what @babel/plugin-transform-explicit-resource-management does
+  // too. When a task is canceled, ember-concurrency calls
+  // `.return()` on the generator, which runs the `finally` block and waits for
+  // what it yields, so resources are also disposed upon cancelation.
+  BlockStatement(path, state) {
+    const { body, directives } = path.node;
+    if (!body.some(isAwaitUsing)) {
+      return;
+    }
+
+    const ctx = path.scope.generateUidIdentifier('usingCtx');
+
+    for (const node of body) {
+      // Any sync `using` in the same block needs to be converted as well, since
+      // resources have to be disposed in the reverse order of declaration.
+      // Blocks with only sync `using` are valid in generators, so those are
+      // left for the browser (or other Babel plugins) to deal with.
+      if (!isAwaitUsing(node) && !isSyncUsing(node)) {
+        continue;
+      }
+
+      const method = identifier(isAwaitUsing(node) ? 'a' : 'u');
+      node.kind = 'const';
+      for (const declarator of node.declarations) {
+        declarator.init = callExpression(
+          memberExpression(cloneNode(ctx), cloneNode(method)),
+          [declarator.init],
+        );
+      }
+    }
+
+    const statements = state.buildDisposalScope({
+      ctx,
+      usingCtx: state.addHelper('usingCtx'),
+      body,
+      err: path.scope.generateUidIdentifier('err'),
+    });
+    path.replaceWith(blockStatement(statements, directives));
+  },
 };
+
+function isAwaitUsing(node) {
+  return isVariableDeclaration(node) && node.kind === 'await using';
+}
+
+function isSyncUsing(node) {
+  return isVariableDeclaration(node) && node.kind === 'using';
+}
 
 /**
  * Extract the name of the task, e.g. `foo = task(async () => {})` has a task name of "foo".
@@ -332,6 +450,17 @@ function cleanupUnusedTaskFactoryImports(programPath, usedTaskFactories) {
 module.exports = function asyncArrowTaskTransform(api) {
   api.assertVersion('^7.0.0 || ^8.0.0');
 
+  const buildDisposalScope = api.template.statements(`
+    var %%ctx%% = %%usingCtx%%();
+    try {
+      %%body%%
+    } catch (%%err%%) {
+      %%ctx%%.e = %%err%%;
+    } finally {
+      await %%ctx%%.d();
+    }
+  `);
+
   return {
     name: 'transform-ember-concurrency-async-function-tasks',
 
@@ -346,6 +475,7 @@ module.exports = function asyncArrowTaskTransform(api) {
         enter(path, state) {
           // Stash the program root on state so that it's easier to dynamically inject `import` later on
           state.root = path;
+          state.buildDisposalScope = buildDisposalScope;
 
           path.traverse(
             {
